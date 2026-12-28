@@ -67,9 +67,11 @@ TOOL_RESULT_CHARS = int(os.environ.get("TOOL_RESULT_CHARS", "18000"))
 # Strict lazy-MCP threshold to prevent 50k-75k token prompt bloat on large MCP servers
 DIRECT_MCP_CHARS = int(os.environ.get("DIRECT_MCP_CHARS", "6000"))
 LOW_EFFORT = os.environ.get("LOW_EFFORT", "low")
+MEDIUM_EFFORT = os.environ.get("MEDIUM_EFFORT", "medium")
 HIGH_EFFORT = os.environ.get("HIGH_EFFORT", EFFORT)
-SOFT_TURN_BUDGET = int(os.environ.get("SOFT_TURN_BUDGET", "26"))
-HARD_TURN_CAP = int(os.environ.get("HARD_TURN_CAP", "36"))
+EARLY_DELIVERABLE_TURN = int(os.environ.get("EARLY_DELIVERABLE_TURN", "18"))
+SOFT_TURN_BUDGET = int(os.environ.get("SOFT_TURN_BUDGET", "52"))
+HARD_TURN_CAP = int(os.environ.get("HARD_TURN_CAP", "72"))
 IMAGE_KEEP_TURNS = int(os.environ.get("IMAGE_KEEP_TURNS", "2"))
 MAX_IMAGE_DIM = int(os.environ.get("MAX_IMAGE_DIM", "2048"))
 MAX_IMAGES_PER_TURN = int(os.environ.get("MAX_IMAGES_PER_TURN", "8"))
@@ -162,8 +164,15 @@ after 2 turns to save context. You may also render 2D plan/section check plots o
 and inspect them with view_image.
 - Work in small, verified steps. Compute numbers with code rather than by hand, and check units.
 - When the task says how the result is checked (a time limit, a format, a test), check it that way yourself.
-- Write each deliverable exactly where, under the name and in the format the task asks for. Write a complete working \
-version early (by step 12-16), then verify and refine it.
+- Write each deliverable exactly where, under the name and in the format the task asks for.
+- EARLY END-TO-END DELIVERABLE GATE (ZERO MISSING SUBMISSIONS): Never wait until the end of the run to build the \
+deliverable file(s) or archive (e.g. output/submission.zip, output/solution.py, output/model.ifc, memo files). By \
+step 15-18, write and run an end-to-end generator script (`build_deliverables.py`) that writes a COMPLETE, \
+schema-valid v1 of every required deliverable onto disk in the exact requested path (using templates if provided). \
+Once v1 is on disk, iterate in place—refining governing parameters, fixing hard constraints, optimizing the objective, \
+and re-running `build_deliverables.py` so a valid deliverable is ALWAYS on disk.
+- Write large code or analysis modularly (e.g. separate parser, solver, and packaging scripts) rather than trying to \
+plan and emit a massive monolith in one turn.
 - Produce office and binary formats (docx, xlsx, pdf, ifc, ...) with code, such as python3 and the libraries in the \
 container, so they are real files of that format.
 - HARD CONSTRAINT FIRST (G=1): Breaking even one mandatory safety, clash, connectivity, code, capacity, or schema \
@@ -879,6 +888,7 @@ class Agent:
     self.turn_num = 0
     self.tool_calls_made = 0
     self.audited = False
+    self.force_medium_once = False
     self.pending_images: list[tuple[str, str]] = []
     self.image_turns: dict[int, tuple[int, list[str]]] = {}
     # whether calls go to the Responses API rather than Chat Completions
@@ -918,25 +928,19 @@ class Agent:
       left = self.session.time_left()
       if left is not None and left < self.finish_margin:
         return await self.finish("Time is almost up.")
-      hard_cap = HARD_TURN_CAP + (3 if self.audited else 0)
+      hard_cap = HARD_TURN_CAP + (4 if self.audited else 0)
       if self.turn_num >= hard_cap:
-        if (
-            ENABLE_CONTRARIAN_AUDIT
-            and not self.audited
-            and self.tool_calls_made >= 3
-            and (left is None or left > max(self.finish_margin * 2.0, 120))
-        ):
-          self.audited = True
-          await self.session.log("pareto-49-51: step cap reached -> running final contrarian audit")
-          self.messages.append({"role": "user", "content": CONTRARIAN_AUDIT_PROMPT})
-        else:
-          return await self.finish("Step budget reached.")
+        return await self.finish("Step budget reached.")
       self.evict_old_images()
       # Switch immediately to high reasoning when visual sheets are attached, or after initial discovery
       has_active_images = bool(self.image_turns)
       if self.effort:
-        use_low = self.turn_num < 2 and not self.audited and not has_active_images
-        self.effort = {"reasoning_effort": LOW_EFFORT if use_low else HIGH_EFFORT}
+        if self.force_medium_once:
+          self.effort = {"reasoning_effort": MEDIUM_EFFORT}
+          self.force_medium_once = False
+        else:
+          use_low = self.turn_num < 2 and not self.audited and not has_active_images
+          self.effort = {"reasoning_effort": LOW_EFFORT if use_low else HIGH_EFFORT}
       self.turn_num += 1
       try:
         reply = await self.complete(head=head)
@@ -970,14 +974,31 @@ class Agent:
               ),
           })
           continue
-        if visible(reply.text) or nudges >= 2:
-          # Trigger 1-shot 49/51 Contrarian Engineering Audit ONLY on real multi-step tasks (>=3 tool calls)
+        if not visible(reply.text) and reply.finish == "length" and nudges < 3:
+          nudges += 1
+          self.force_medium_once = True
+          await self.session.log(
+              "pareto-49-51: hidden reasoning hit output limit; nudging with medium effort"
+          )
+          self.messages.append({
+              "role": "user",
+              "content": (
+                  f"Your internal reasoning hit the {self.max_output}-token"
+                  " output limit before emitting any tool call or text. Keep"
+                  " reasoning concise, split large code across modular files,"
+                  " and emit your next tool call or final summary immediately."
+              ),
+          })
+          continue
+        if visible(reply.text) or nudges >= 3:
+          # Trigger 1-shot 49/51 Contrarian Engineering Audit ONLY when assistant finished naturally with room left
           left_now = self.session.time_left()
           has_audit_time = left_now is None or left_now > max(self.finish_margin * 2.5, 120)
           if (
               ENABLE_CONTRARIAN_AUDIT
               and not self.audited
               and self.tool_calls_made >= 3
+              and self.turn_num <= HARD_TURN_CAP - 3
               and has_audit_time
           ):
             self.audited = True
@@ -1012,16 +1033,34 @@ class Agent:
             {"role": "tool", "tool_call_id": call["id"], "content": result}
         )
       left = self.session.time_left()
-      hard_cap = HARD_TURN_CAP + (3 if self.audited else 0)
+      hard_cap = HARD_TURN_CAP + (4 if self.audited else 0)
       status_parts = [f"step {self.turn_num}/{hard_cap}"]
       if left is not None:
         status_parts.append(f"{int(left // 60)} minutes left")
       self.messages[-1]["content"] += f"\n[{', '.join(status_parts)}]"
-      if self.turn_num == SOFT_TURN_BUDGET and not self.audited:
+      if self.turn_num == EARLY_DELIVERABLE_TURN and not self.audited:
         self.messages[-1]["content"] += (
-            f"\n[STEP BUDGET NOTICE: {HARD_TURN_CAP - self.turn_num} steps"
-            " remaining. Write or update all required deliverable files now"
-            " and run your deterministic verification check.]"
+            f"\n[MILESTONE 1 — EARLY DELIVERABLE GATE (step {self.turn_num})]:"
+            " Ensure a complete, schema-valid v1 of EVERY required deliverable"
+            " file/archive (e.g. output/submission.zip, output/solution.py,"
+            " output/model.ifc, memo files) is written onto disk right now via"
+            " a repeatable build script, then refine engineering parameters in"
+            " place. Never risk ending with missing output files."
+        )
+      elif self.turn_num == SOFT_TURN_BUDGET and not self.audited:
+        self.messages[-1]["content"] += (
+            f"\n[MILESTONE 2 — FINALIZE & VERIFY ({HARD_TURN_CAP - self.turn_num}"
+            " steps remaining)]: Re-run your build script so the latest"
+            " deliverables are written on disk, run your deterministic Python"
+            " verification check on all required paths, schemas, and hard"
+            " constraints, and prepare to conclude."
+        )
+      elif self.turn_num == HARD_TURN_CAP - 4 and not self.audited:
+        self.messages[-1]["content"] += (
+            "\n[URGENT — 4 STEPS REMAINING]: Immediately ensure every required"
+            " final deliverable file/zip is written, non-empty, and verified"
+            " at the exact requested path on disk, then reply without tools"
+            " with your final summary."
         )
       if self.pending_images:
         labels = [lbl for lbl, _ in self.pending_images]
