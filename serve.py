@@ -29,6 +29,8 @@ for Claude, GLM, GPT-6 and DeepSeek-V4, `high` for other models).
 from __future__ import annotations
 
 import asyncio
+import base64
+import io
 import json
 import os
 import posixpath
@@ -38,6 +40,8 @@ import types
 from typing import Any
 
 import openai
+from PIL import Image
+import pypdfium2 as pdfium
 import taskbridge
 
 MODEL = os.environ.get("MODEL_NAME", "")
@@ -64,6 +68,12 @@ TOOL_RESULT_CHARS = int(os.environ.get("TOOL_RESULT_CHARS", "18000"))
 DIRECT_MCP_CHARS = int(os.environ.get("DIRECT_MCP_CHARS", "6000"))
 LOW_EFFORT = os.environ.get("LOW_EFFORT", "low")
 HIGH_EFFORT = os.environ.get("HIGH_EFFORT", EFFORT)
+SOFT_TURN_BUDGET = int(os.environ.get("SOFT_TURN_BUDGET", "26"))
+HARD_TURN_CAP = int(os.environ.get("HARD_TURN_CAP", "36"))
+IMAGE_KEEP_TURNS = int(os.environ.get("IMAGE_KEEP_TURNS", "2"))
+MAX_IMAGE_DIM = int(os.environ.get("MAX_IMAGE_DIM", "2048"))
+MAX_IMAGES_PER_TURN = int(os.environ.get("MAX_IMAGES_PER_TURN", "8"))
+IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
 ENABLE_CONTRARIAN_AUDIT = os.environ.get("ENABLE_CONTRARIAN_AUDIT", "1") == "1"
 CONTRARIAN_AUDIT_PROMPT = """STOP — 49/51 CONTRARIAN ENGINEERING AUDIT (1 PASS ONLY):
 Before finalizing, challenge your own work like a hostile PE reviewer trying to drop your hard-constraint gate G from 1 to 0:
@@ -140,20 +150,31 @@ client = openai.AsyncOpenAI(
 )
 
 SYSTEM = """You are an expert engineer working on a task in a Linux container. Your tools act inside it: bash (it \
-starts in {workdir}), read_file, write_file and edit_file. The container has no internet access.{mcp}
+starts in {workdir}), read_file, view_image, write_file and edit_file. The container has no internet access.{mcp}
 
 How to work:
 - Read the whole task, then look at the files you were given before choosing an approach.
+- BLUEPRINTS, DRAWINGS & PDFs: Use view_image (with optional page for PDFs and crop_box=[x0, y0, x1, y1] in 0..100% \
+to zoom into dense schedules, title blocks, or section callouts at full pixel sharpness) to inspect PNG/JPG/PDF \
+drawing sheets directly. Batch multiple view_image calls in one turn and record extracted dimensions, coordinates, \
+and schedules into a local JSON/Python file right away, because viewed image payloads auto-evict from prompt history \
+after 2 turns to save context. You may also render 2D plan/section check plots of your generated 3D/CAD models to PNG \
+and inspect them with view_image.
 - Work in small, verified steps. Compute numbers with code rather than by hand, and check units.
 - When the task says how the result is checked (a time limit, a format, a test), check it that way yourself.
-- Write each deliverable exactly where, under the name and in the format the task asks for. Write it early, then \
-improve it.
-- Produce office and binary formats (docx, xlsx, pdf, ...) with code, such as python3 and the libraries in the \
+- Write each deliverable exactly where, under the name and in the format the task asks for. Write a complete working \
+version early (by step 12-16), then verify and refine it.
+- Produce office and binary formats (docx, xlsx, pdf, ifc, ...) with code, such as python3 and the libraries in the \
 container, so they are real files of that format.
-- HARD CONSTRAINT FIRST (G=1): Breaking even one mandatory safety, code, capacity, or format constraint caps the score at 0.40. Extract every hard constraint into a checklist, satisfy 100% of them with clear margins, then optimize the design objective (cost, weight, energy, etc.).
-- DETERMINISTIC VERIFICATION: Write and run a compact Python audit script (`verify_work.py`) checking all equations, units, load/mass/energy balances, and programmatically reopening every deliverable (xlsx/docx/pdf/zip) to confirm zero broken formulas, zero NaNs, and exact requested paths.
-- TOKEN EFFICIENCY: Batch shell inspection commands instead of making many tiny sequential calls, and avoid printing giant raw dumps to stdout.
-- You have about {minutes} minutes in total; the time left is shown after the results of your tools.
+- HARD CONSTRAINT FIRST (G=1): Breaking even one mandatory safety, clash, connectivity, code, capacity, or schema \
+constraint can drop the score to 0 or cap it at 0.40. Extract every hard constraint into a checklist, satisfy 100% \
+of them with clear margins, then optimize the design objective (length, cost, weight, energy, etc.).
+- DETERMINISTIC VERIFICATION: Write and run a compact Python audit script (`verify_work.py`) checking all equations, \
+units, clashes/connectivity, load/mass/energy balances, and programmatically reopening every deliverable \
+(ifc/xlsx/docx/pdf/zip) to confirm zero broken formulas, zero NaNs, valid schema, and exact requested paths.
+- PARETO STEP & TOKEN EFFICIENCY: You have a budget of {max_steps} tool-calling steps (and about {minutes} minutes). \
+Batch inspections and shell commands rather than making dozens of tiny sequential calls, and avoid printing giant raw \
+dumps to stdout.
 
 When the work is done, answer without calling a tool: a short summary of what you delivered (the path of each file) \
 and the key results. That answer is graded together with your files."""
@@ -218,9 +239,32 @@ TOOLS = [
     ),
     tool(
         "read_file",
-        "Read a text file from the task container.",
+        "Read a text or PDF file from the task container (automatically"
+        " routes image files to view_image).",
         ["path"],
         path={"type": "string"},
+    ),
+    tool(
+        "view_image",
+        "Visually inspect an engineering drawing, blueprint, plot, or PDF"
+        " sheet (.png, .jpg, .jpeg, .webp, .gif, .bmp, .pdf). Pass optional"
+        " page (1-based) for PDFs and crop_box=[x0, y0, x1, y1] (0..100"
+        " percentages of width/height) to zoom into dense schedules, notes,"
+        " or callouts at full pixel sharpness.",
+        ["path"],
+        path={"type": "string"},
+        page={
+            "type": "integer",
+            "description": "1-based page number for PDF files (default 1).",
+        },
+        crop_box={
+            "type": "array",
+            "items": {"type": "number"},
+            "description": (
+                "Optional [x0_pct, y0_pct, x1_pct, y1_pct] in 0..100"
+                " percentages of full sheet width/height."
+            ),
+        },
     ),
     tool(
         "write_file",
@@ -494,6 +538,10 @@ def marked(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
               "cache_control": {"type": "ephemeral"},
           }],
       }
+    elif isinstance(content, list) and content:
+      items = [dict(x) for x in content]
+      items[-1] = {**items[-1], "cache_control": {"type": "ephemeral"}}
+      out[i] = {**m, "content": items}
     else:
       out[i] = {**m, "cache_control": {"type": "ephemeral"}}
   return out
@@ -831,6 +879,8 @@ class Agent:
     self.turn_num = 0
     self.tool_calls_made = 0
     self.audited = False
+    self.pending_images: list[tuple[str, str]] = []
+    self.image_turns: dict[int, tuple[int, list[str]]] = {}
     # whether calls go to the Responses API rather than Chat Completions
     self.responses = MODEL.lower().startswith(RESPONSES_MODELS)
     self.finish_margin = FINISH_MARGIN_SEC
@@ -857,6 +907,7 @@ class Agent:
                 workdir=self.session.workdir,
                 mcp=mcp,
                 minutes=int(left / 60) if left else "unlimited",
+                max_steps=HARD_TURN_CAP,
             ),
         },
         {"role": "user", "content": self.session.instruction},
@@ -867,9 +918,25 @@ class Agent:
       left = self.session.time_left()
       if left is not None and left < self.finish_margin:
         return await self.finish("Time is almost up.")
-      # Adaptive reasoning effort: low for fast discovery (turns 0..2), high for engineering synthesis & audit!
+      hard_cap = HARD_TURN_CAP + (3 if self.audited else 0)
+      if self.turn_num >= hard_cap:
+        if (
+            ENABLE_CONTRARIAN_AUDIT
+            and not self.audited
+            and self.tool_calls_made >= 3
+            and (left is None or left > max(self.finish_margin * 2.0, 120))
+        ):
+          self.audited = True
+          await self.session.log("pareto-49-51: step cap reached -> running final contrarian audit")
+          self.messages.append({"role": "user", "content": CONTRARIAN_AUDIT_PROMPT})
+        else:
+          return await self.finish("Step budget reached.")
+      self.evict_old_images()
+      # Switch immediately to high reasoning when visual sheets are attached, or after initial discovery
+      has_active_images = bool(self.image_turns)
       if self.effort:
-        self.effort = {"reasoning_effort": LOW_EFFORT if self.turn_num < 3 and not self.audited else HIGH_EFFORT}
+        use_low = self.turn_num < 2 and not self.audited and not has_active_images
+        self.effort = {"reasoning_effort": LOW_EFFORT if use_low else HIGH_EFFORT}
       self.turn_num += 1
       try:
         reply = await self.complete(head=head)
@@ -945,8 +1012,35 @@ class Agent:
             {"role": "tool", "tool_call_id": call["id"], "content": result}
         )
       left = self.session.time_left()
+      hard_cap = HARD_TURN_CAP + (3 if self.audited else 0)
+      status_parts = [f"step {self.turn_num}/{hard_cap}"]
       if left is not None:
-        self.messages[-1]["content"] += f"\n[{int(left // 60)} minutes left]"
+        status_parts.append(f"{int(left // 60)} minutes left")
+      self.messages[-1]["content"] += f"\n[{', '.join(status_parts)}]"
+      if self.turn_num == SOFT_TURN_BUDGET and not self.audited:
+        self.messages[-1]["content"] += (
+            f"\n[STEP BUDGET NOTICE: {HARD_TURN_CAP - self.turn_num} steps"
+            " remaining. Write or update all required deliverable files now"
+            " and run your deterministic verification check.]"
+        )
+      if self.pending_images:
+        labels = [lbl for lbl, _ in self.pending_images]
+        parts: list[dict[str, Any]] = [{
+            "type": "text",
+            "text": (
+                f"Attached visual sheet(s): {', '.join(labels)}. Extract all"
+                " required coordinates, dimensions, schedules, and notes into"
+                " your script/files now (these image payloads auto-evict after"
+                f" {IMAGE_KEEP_TURNS} turns to save context; call view_image"
+                " with crop_box=[x0,y0,x1,y1] to zoom into any table or detail)."
+            ),
+        }]
+        for _, data_url in self.pending_images:
+          parts.append({"type": "image_url", "image_url": {"url": data_url}})
+        img_msg: dict[str, Any] = {"role": "user", "content": parts}
+        self.messages.append(img_msg)
+        self.image_turns[id(img_msg)] = (self.turn_num, labels)
+        self.pending_images = []
       if self.prompt_tokens > self.compact_at():
         await self.compact()
 
@@ -1326,22 +1420,38 @@ class Agent:
         min(COMPACT_AT_TOKENS, self.context_window - room - CONTEXT_MARGIN),
     )
 
-  def estimate_prompt_tokens(self) -> int:
-    """Estimates prompt token count at four JSON characters per token.
-
-    Skips `output_items`, which repeat a Responses API turn's text and calls
-    plus encrypted reasoning whose length does not track its token count.
-
-    Returns:
-      Estimated number of tokens in `self.messages`.
-    """
-    return (
-        sum(
-            len(json.dumps({k: v for k, v in m.items() if k != "output_items"}))
-            for m in self.messages
+  def evict_old_images(self, force_all: bool = False) -> None:
+    """Replaces old transient image content blocks with lightweight text placeholders."""
+    for m in self.messages:
+      meta = self.image_turns.get(id(m))
+      if meta is None:
+        continue
+      turn_added, labels = meta
+      if force_all or (self.turn_num - turn_added >= IMAGE_KEEP_TURNS):
+        m["content"] = (
+            f"[Visual sheet(s) {', '.join(labels)} evicted from active prompt"
+            " to save context tokens. Call view_image (with optional crop_box)"
+            " if you need to re-inspect any region.]"
         )
-        // 4
-    )
+        del self.image_turns[id(m)]
+
+  def estimate_prompt_tokens(self) -> int:
+    """Estimates prompt token count while counting multimodal image blocks accurately."""
+    total_chars = 0
+    image_tokens = 0
+    for m in self.messages:
+      content = m.get("content")
+      if isinstance(content, list):
+        for part in content:
+          if isinstance(part, dict) and part.get("type") == "image_url":
+            image_tokens += 1600
+          else:
+            total_chars += len(json.dumps(part))
+      else:
+        total_chars += len(
+            json.dumps({k: v for k, v in m.items() if k != "output_items"})
+        )
+    return (total_chars // 4) + image_tokens
 
   async def stream(
       self,
@@ -1557,6 +1667,7 @@ class Agent:
       handler = {
           "bash": self.bash,
           "read_file": self.read_file,
+          "view_image": self.view_image,
           "write_file": self.write_file,
           "edit_file": self.edit_file,
       }.get(name)
@@ -1615,20 +1726,100 @@ class Agent:
         f" {result['exit_code']}{note}\n{result['output'] or '(no output)'}"
     )
 
+  def _encode_pil_image(
+      self,
+      img: Image.Image,
+      label: str,
+      crop_box: list[float] | None = None,
+  ) -> str:
+    """Crops, downscales to MAX_IMAGE_DIM, and queues `img` for multimodal viewing."""
+    orig_w, orig_h = img.size
+    crop_note = ""
+    if crop_box is not None:
+      if not (isinstance(crop_box, (list, tuple)) and len(crop_box) == 4):
+        raise ValueError("crop_box must be [x0_pct, y0_pct, x1_pct, y1_pct] in 0..100")
+      x0, y0, x1, y1 = [float(v) for v in crop_box]
+      x0, x1 = max(0.0, min(100.0, x0)), max(0.0, min(100.0, x1))
+      y0, y1 = max(0.0, min(100.0, y0)), max(0.0, min(100.0, y1))
+      if x1 <= x0 or y1 <= y0:
+        raise ValueError("crop_box requires x1 > x0 and y1 > y0")
+      px0, py0 = int(round(orig_w * x0 / 100.0)), int(round(orig_h * y0 / 100.0))
+      px1, py1 = max(px0 + 1, int(round(orig_w * x1 / 100.0))), max(py0 + 1, int(round(orig_h * y1 / 100.0)))
+      img = img.crop((px0, py0, px1, py1))
+      crop_note = f" cropped [{x0:.1f}%,{y0:.1f}%..{x1:.1f}%,{y1:.1f}%] ({img.size[0]}x{img.size[1]} px)"
+    if img.mode not in ("RGB", "RGBA", "L"):
+      img = img.convert("RGB")
+    w, h = img.size
+    if max(w, h) > MAX_IMAGE_DIM:
+      scale = MAX_IMAGE_DIM / float(max(w, h))
+      img = img.resize((max(1, int(round(w * scale))), max(1, int(round(h * scale)))), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", optimize=True)
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    full_label = f"{label}{crop_note} [orig {orig_w}x{orig_h}px -> sent {img.size[0]}x{img.size[1]}px]"
+    if len(self.pending_images) >= MAX_IMAGES_PER_TURN:
+      return (
+          f"limit reached ({MAX_IMAGES_PER_TURN} images already queued this"
+          f" turn); call view_image({label!r}) on the next turn"
+      )
+    self.pending_images.append((full_label, f"data:image/png;base64,{b64}"))
+    return f"queued visual image {full_label} for inspection in this turn"
+
+  async def view_image(
+      self,
+      path: str,
+      page: int = 1,
+      crop_box: list[float] | None = None,
+  ) -> str:
+    """Loads an image or renders a PDF page from `path` for multimodal vision."""
+    resolved = self.path(path)
+    data = await self.session.read_file(resolved)
+    if not data:
+      return f"error: {path} is empty"
+    lower = path.lower()
+    if lower.endswith(".pdf") or data[:5] == b"%PDF-":
+      doc = pdfium.PdfDocument(data)
+      n_pages = len(doc)
+      p_idx = max(1, min(int(page or 1), n_pages)) - 1
+      pil_img = doc[p_idx].render(scale=200.0 / 72.0).to_pil()
+      return self._encode_pil_image(
+          pil_img, f"{path}#page={p_idx + 1}/{n_pages}", crop_box=crop_box
+      )
+    pil_img = Image.open(io.BytesIO(data))
+    pil_img.load()
+    return self._encode_pil_image(pil_img, path, crop_box=crop_box)
+
   async def read_file(self, path: str) -> str:
-    """Reads a UTF-8 text file from `path` in the task container.
-
-    Args:
-      path: File path inside the task container.
-
-    Returns:
-      Decoded file contents, or a notice if the file is binary or empty.
-    """
+    """Reads a UTF-8 text file, PDF text/sheet, or routes images to `view_image`."""
+    lower = path.lower()
+    if lower.endswith(IMAGE_EXTS):
+      return await self.view_image(path=path)
     data = await self.session.read_file(self.path(path))
+    if lower.endswith(".pdf") or data[:5] == b"%PDF-":
+      doc = pdfium.PdfDocument(data)
+      n_pages = len(doc)
+      texts = []
+      total_len = 0
+      for idx in range(n_pages):
+        t = doc[idx].get_textpage().get_text_range().strip()
+        texts.append(f"--- Page {idx + 1}/{n_pages} ---\n{t}")
+        total_len += len(t)
+      joined = "\n\n".join(texts)
+      if total_len < 80 and n_pages >= 1:
+        vis = await self.view_image(path=path, page=1)
+        return (
+            f"{path} ({n_pages} page PDF with minimal selectable text;"
+            f" auto-rendered page 1 visually: {vis})\n{joined}"
+        )
+      return (
+          f"{joined}\n\n[PDF has {n_pages} page(s). Call"
+          f" view_image(path={path!r}, page=N, crop_box=[x0,y0,x1,y1]) to"
+          " visually inspect any drawing, schematic, or table on page N.]"
+      )
     if b"\0" in data[:8192]:
       return (
           f"{path} is a binary file ({len(data)} bytes); inspect it with bash"
-          " (python3, unzip -l, ...)"
+          " (python3, unzip -l, ...) or view_image if it is an image/PDF"
       )
     return data.decode("utf-8", "replace") or "(empty file)"
 
@@ -1693,20 +1884,8 @@ class Agent:
     return [m for m in self.messages[last:] if m["role"] == "tool"]
 
   async def compact(self, force: bool = False) -> bool:
-    """Compacts conversation history without modifying unread tool results.
-
-    First truncates older read tool outputs (keeping `KEEP_RECENT_RESULTS`
-    unless `force` is `True`). If that is insufficient, summarizes older turns
-    via a model call. Claude's thinking blocks stay on the kept turns: a block's
-    signature does not depend on the turns before it, and Claude refuses a tool
-    loop whose newest turn lost its block.
-
-    Args:
-      force: Whether compaction was triggered by a context-full error.
-
-    Returns:
-      `True` if any tool results were truncated or turns were summarized.
-    """
+    """Compacts conversation history without modifying unread tool results."""
+    self.evict_old_images(force_all=force)
     unread = {id(m) for m in self.unread()}
     results = [
         (n, m) for n, m in enumerate(self.messages) if m["role"] == "tool"
