@@ -62,7 +62,7 @@ RESPONSES_ONLY = re.compile(
 # Claude reuses a cached prompt prefix only where a request marks one
 # (marked()); other models cache on their own.
 CACHE_MARK = "claude" in MODEL.lower()
-COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "90000"))
+COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "420000"))
 TOOL_RESULT_CHARS = int(os.environ.get("TOOL_RESULT_CHARS", "18000"))
 # Strict lazy-MCP threshold to prevent 50k-75k token prompt bloat on large MCP servers
 DIRECT_MCP_CHARS = int(os.environ.get("DIRECT_MCP_CHARS", "6000"))
@@ -72,18 +72,17 @@ HIGH_EFFORT = os.environ.get("HIGH_EFFORT", EFFORT)
 EARLY_DELIVERABLE_TURN = int(os.environ.get("EARLY_DELIVERABLE_TURN", "18"))
 SOFT_TURN_BUDGET = int(os.environ.get("SOFT_TURN_BUDGET", "52"))
 HARD_TURN_CAP = int(os.environ.get("HARD_TURN_CAP", "72"))
-IMAGE_KEEP_TURNS = int(os.environ.get("IMAGE_KEEP_TURNS", "2"))
-MAX_IMAGE_DIM = int(os.environ.get("MAX_IMAGE_DIM", "2048"))
+MAX_VISION_TURNS = int(os.environ.get("MAX_VISION_TURNS", "16"))
+IMAGE_KEEP_TURNS = int(os.environ.get("IMAGE_KEEP_TURNS", "999"))
+MAX_IMAGE_DIM = int(os.environ.get("MAX_IMAGE_DIM", "3072"))
 MAX_IMAGES_PER_TURN = int(os.environ.get("MAX_IMAGES_PER_TURN", "8"))
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
 ENABLE_CONTRARIAN_AUDIT = os.environ.get("ENABLE_CONTRARIAN_AUDIT", "1") == "1"
 CONTRARIAN_AUDIT_PROMPT = """STOP — 49/51 CONTRARIAN ENGINEERING AUDIT (1 PASS ONLY):
 Before finalizing, challenge your own work like a hostile PE reviewer trying to drop your hard-constraint gate G from 1 to 0:
-1. Identify the single tightest 49/51 engineering assumption (safety factor, load combination, derating/ambient factor, boundary condition, unit conversion, code clause, or missing required file/zip path).
-2. Run ONE compact deterministic Python check script in bash that:
-   - Verifies EVERY required deliverable path exists, is non-empty, and opens cleanly via Python (check zero Excel #REF!/#DIV/0!/#VALUE!/#NAME? formula errors, zero NaNs, valid zip/PDF/DOCX structure).
-   - Re-checks every hard safety/feasibility constraint (G=1) and checks whether a quick compliant tweak improves the primary objective (O').
-3. If the check catches ANY real bug or hard-constraint violation, fix it cleanly and re-run the check. If everything already passes, immediately reply without calling tools with your concise final summary (file paths + verified key numbers)."""
+1. Identify the single tightest 49/51 engineering assumption (governing document/addendum precedence, safety factor, load combination, derating/ambient factor, clash/clearance rule, unit conversion, or missing required file/zip path).
+2. Check cross-document consistency & register completeness: confirm every workbook/CSV, CAD/DXF/IFC model, and PDF/MD calculation memo was generated from ONE shared calculation dictionary (zero conflicting numbers across files), and if a compliance/requirements register exists, ensure it exhaustively logs every specific clause across all governing project documents (not an abbreviated summary).
+3. Run ONE compact deterministic Python check script in bash (`exit code 0`) that executes any deliverable script end-to-end, reopens every required deliverable (zip/ifc/xlsx/dxf/pdf/docx) to verify zero runtime/schema/formula errors, and re-verifies 100% of hard constraints. Fix any bug found, or reply immediately with your concise final summary."""
 # functions one request may offer (OpenAI's limit), the built-in four included
 MAX_TOOLS = 128
 KEEP_RECENT_RESULTS = 12
@@ -156,12 +155,19 @@ starts in {workdir}), read_file, view_image, write_file and edit_file. The conta
 
 How to work:
 - Read the whole task, then look at the files you were given before choosing an approach.
-- BLUEPRINTS, DRAWINGS & PDFs: Use view_image (with optional page for PDFs and crop_box=[x0, y0, x1, y1] in 0..100% \
-to zoom into dense schedules, title blocks, or section callouts at full pixel sharpness) to inspect PNG/JPG/PDF \
-drawing sheets directly. Batch multiple view_image calls in one turn and record extracted dimensions, coordinates, \
-and schedules into a local JSON/Python file right away, because viewed image payloads auto-evict from prompt history \
-after 2 turns to save context. You may also render 2D plan/section check plots of your generated 3D/CAD models to PNG \
-and inspect them with view_image.
+- BLUEPRINTS, DRAWINGS & PDFs: Use view_image (pass grid_2x2=true to read an entire large CAD sheet in 4 crisp \
+overlapping quadrants in a single call, or crop_box=[x0, y0, x1, y1] in 0..100% for a specific table/callout) to \
+inspect PNG/JPG/PDF drawing sheets directly. Batch multiple sheets in parallel, extract all coordinates, counts, and \
+notes into a structured JSON/Python file immediately, and finish drawing inspection within ~10-14 turns so you keep \
+50+ turns for full engineering modeling and verification (viewed images remain cached in history—do not repeatedly \
+re-crop the same sheet). You may also render 2D check plots of your own 3D/CAD model to PNG and inspect them with \
+view_image.
+- SINGLE SOURCE OF TRUTH & EXHAUSTIVE REGISTERS: For multi-file packages (e.g. submission.zip with workbooks, CSVs, \
+DXF/IFC drawings, and PDF/MD calculation reports), compute all engineering quantities in ONE script and generate every \
+file from that single shared data dictionary so numbers agree across every sheet, drawing, and memo. Whenever a \
+compliance or traceability register is requested, systematically catalog EVERY specific numeric, geometric, capacity, \
+addendum, and code requirement across all governing documents (45-70+ rows where applicable; never write an abbreviated \
+summary, as unregistered checks earn zero credit even when satisfied).
 - Work in small, verified steps. Compute numbers with code rather than by hand, and check units.
 - When the task says how the result is checked (a time limit, a format, a test), check it that way yourself.
 - Write each deliverable exactly where, under the name and in the format the task asks for.
@@ -256,10 +262,10 @@ TOOLS = [
     tool(
         "view_image",
         "Visually inspect an engineering drawing, blueprint, plot, or PDF"
-        " sheet (.png, .jpg, .jpeg, .webp, .gif, .bmp, .pdf). Pass optional"
-        " page (1-based) for PDFs and crop_box=[x0, y0, x1, y1] (0..100"
-        " percentages of width/height) to zoom into dense schedules, notes,"
-        " or callouts at full pixel sharpness.",
+        " sheet (.png, .jpg, .jpeg, .webp, .gif, .bmp, .pdf). Pass"
+        " grid_2x2=true to slice a high-res CAD sheet into 4 overlapping"
+        " full-sharpness quadrants in one call, or crop_box=[x0, y0, x1, y1]"
+        " (0..100%) to zoom into a specific schedule or detail.",
         ["path"],
         path={"type": "string"},
         page={
@@ -272,6 +278,13 @@ TOOLS = [
             "description": (
                 "Optional [x0_pct, y0_pct, x1_pct, y1_pct] in 0..100"
                 " percentages of full sheet width/height."
+            ),
+        },
+        grid_2x2={
+            "type": "boolean",
+            "description": (
+                "If true, queues all 4 overlapping quadrants of the sheet at"
+                " crisp resolution in a single call."
             ),
         },
     ),
@@ -889,6 +902,9 @@ class Agent:
     self.tool_calls_made = 0
     self.audited = False
     self.force_medium_once = False
+    self.vision_turns_used = 0
+    self.dirty_writes: list[str] = []
+    self.verify_bounces = 0
     self.pending_images: list[tuple[str, str]] = []
     self.image_turns: dict[int, tuple[int, list[str]]] = {}
     # whether calls go to the Responses API rather than Chat Completions
@@ -928,11 +944,11 @@ class Agent:
       left = self.session.time_left()
       if left is not None and left < self.finish_margin:
         return await self.finish("Time is almost up.")
-      hard_cap = HARD_TURN_CAP + (4 if self.audited else 0)
+      base_cap = HARD_TURN_CAP + (4 if self.audited else 0)
+      hard_cap = base_cap + (4 if self.dirty_writes else 0)
       if self.turn_num >= hard_cap:
         return await self.finish("Step budget reached.")
-      self.evict_old_images()
-      # Switch immediately to high reasoning when visual sheets are attached, or after initial discovery
+      # Keep viewed images immutable in self.messages to preserve 90%+ Vertex AI prefix caching!
       has_active_images = bool(self.image_turns)
       if self.effort:
         if self.force_medium_once:
@@ -991,8 +1007,30 @@ class Agent:
           })
           continue
         if visible(reply.text) or nudges >= 3:
-          # Trigger 1-shot 49/51 Contrarian Engineering Audit ONLY when assistant finished naturally with room left
           left_now = self.session.time_left()
+          has_verify_time = left_now is None or left_now > max(self.finish_margin * 1.5, 90)
+          if self.dirty_writes and self.verify_bounces < 3 and has_verify_time:
+            self.verify_bounces += 1
+            nudges, head = 0, ""
+            dirty_list = ", ".join(self.dirty_writes[:6])
+            await self.session.log(
+                f"pareto-49-51: blocking exit on unverified writes ({dirty_list})"
+            )
+            self.messages.append({
+                "role": "user",
+                "content": (
+                    f"STOP — UNVERIFIED FILE GUARD: You wrote or edited"
+                    f" {dirty_list} without executing a bash verification"
+                    " command (`exit code 0`) afterwards. Run a bash command"
+                    " right now to execute any deliverable script end-to-end"
+                    " (e.g. `python3 output/solution.py /tmp/check.ifc`) and"
+                    " verify every required output file opens cleanly with zero"
+                    " runtime, schema, or formula errors. Fix any error before"
+                    " concluding."
+                ),
+            })
+            continue
+          # Trigger 1-shot 49/51 Contrarian Engineering Audit ONLY when assistant finished naturally with room left
           has_audit_time = left_now is None or left_now > max(self.finish_margin * 2.5, 120)
           if (
               ENABLE_CONTRARIAN_AUDIT
@@ -1033,11 +1071,20 @@ class Agent:
             {"role": "tool", "tool_call_id": call["id"], "content": result}
         )
       left = self.session.time_left()
-      hard_cap = HARD_TURN_CAP + (4 if self.audited else 0)
+      base_cap = HARD_TURN_CAP + (4 if self.audited else 0)
+      hard_cap = base_cap + (4 if self.dirty_writes else 0)
       status_parts = [f"step {self.turn_num}/{hard_cap}"]
       if left is not None:
         status_parts.append(f"{int(left // 60)} minutes left")
       self.messages[-1]["content"] += f"\n[{', '.join(status_parts)}]"
+      if self.dirty_writes and self.turn_num >= base_cap - 1:
+        self.messages[-1]["content"] += (
+            f"\n[UNVERIFIED FILE GUARD: {', '.join(self.dirty_writes[:4])}"
+            " modified without passing a subsequent bash verification (`exit"
+            " code 0`). Run a bash test right now executing any deliverable"
+            " script and checking every output file; fix any failure until"
+            " `exit code 0`.]"
+        )
       if self.turn_num == EARLY_DELIVERABLE_TURN and not self.audited:
         self.messages[-1]["content"] += (
             f"\n[MILESTONE 1 — EARLY DELIVERABLE GATE (step {self.turn_num})]:"
@@ -1063,15 +1110,24 @@ class Agent:
             " with your final summary."
         )
       if self.pending_images:
+        self.vision_turns_used += 1
         labels = [lbl for lbl, _ in self.pending_images]
+        budget_note = ""
+        if self.vision_turns_used >= MAX_VISION_TURNS - 4:
+          rem = max(0, MAX_VISION_TURNS - self.vision_turns_used)
+          budget_note = (
+              f" [VISION BUDGET: {self.vision_turns_used}/{MAX_VISION_TURNS}"
+              f" image-viewing turns used ({rem} remaining) — finish extracting"
+              " sheet data into JSON/Python now and focus remaining steps on"
+              " building and verifying deliverables.]"
+          )
         parts: list[dict[str, Any]] = [{
             "type": "text",
             "text": (
-                f"Attached visual sheet(s): {', '.join(labels)}. Extract all"
-                " required coordinates, dimensions, schedules, and notes into"
-                " your script/files now (these image payloads auto-evict after"
-                f" {IMAGE_KEEP_TURNS} turns to save context; call view_image"
-                " with crop_box=[x0,y0,x1,y1] to zoom into any table or detail)."
+                f"Attached visual sheet(s): {', '.join(labels)}. These remain"
+                " cached in conversation history (do NOT re-open the same"
+                " region repeatedly); record extracted dimensions, counts,"
+                f" schedules, and notes into a structured file now.{budget_note}"
             ),
         }]
         for _, data_url in self.pending_images:
@@ -1759,6 +1815,8 @@ class Agent:
     result = await self.session.exec(
         command, taskbridge.positive_int(timeout_sec, 120, cap)
     )
+    if result.get("exit_code") == 0 and not result.get("timed_out"):
+      self.dirty_writes.clear()
     note = " (timed out)" if result.get("timed_out") else ""
     return (
         "exit code"
@@ -1809,24 +1867,41 @@ class Agent:
       path: str,
       page: int = 1,
       crop_box: list[float] | None = None,
+      grid_2x2: bool = False,
   ) -> str:
     """Loads an image or renders a PDF page from `path` for multimodal vision."""
+    if self.vision_turns_used >= MAX_VISION_TURNS:
+      return (
+          f"vision turn budget ({MAX_VISION_TURNS} turns) exhausted; all"
+          " previously viewed sheets are still in your conversation context"
+          " above, or inspect images programmatically via python3/PIL in bash."
+          " Focus now on building and verifying your deliverables."
+      )
     resolved = self.path(path)
     data = await self.session.read_file(resolved)
     if not data:
       return f"error: {path} is empty"
     lower = path.lower()
+    label = path
     if lower.endswith(".pdf") or data[:5] == b"%PDF-":
       doc = pdfium.PdfDocument(data)
       n_pages = len(doc)
       p_idx = max(1, min(int(page or 1), n_pages)) - 1
       pil_img = doc[p_idx].render(scale=200.0 / 72.0).to_pil()
-      return self._encode_pil_image(
-          pil_img, f"{path}#page={p_idx + 1}/{n_pages}", crop_box=crop_box
-      )
-    pil_img = Image.open(io.BytesIO(data))
-    pil_img.load()
-    return self._encode_pil_image(pil_img, path, crop_box=crop_box)
+      label = f"{path}#page={p_idx + 1}/{n_pages}"
+    else:
+      pil_img = Image.open(io.BytesIO(data))
+      pil_img.load()
+    if grid_2x2:
+      quads = [
+          [0.0, 0.0, 53.0, 53.0],
+          [47.0, 0.0, 100.0, 53.0],
+          [0.0, 47.0, 53.0, 100.0],
+          [47.0, 47.0, 100.0, 100.0],
+      ]
+      msgs = [self._encode_pil_image(pil_img, label, crop_box=q) for q in quads]
+      return "; ".join(msgs)
+    return self._encode_pil_image(pil_img, label, crop_box=crop_box)
 
   async def read_file(self, path: str) -> str:
     """Reads a UTF-8 text file, PDF text/sheet, or routes images to `view_image`."""
@@ -1878,6 +1953,8 @@ class Agent:
     size = await self.session.write_file(
         self.path(path), content, append=bool(append)
     )
+    if path not in self.dirty_writes:
+      self.dirty_writes.append(path)
     return f"{path} now holds {size} bytes"
 
   async def edit_file(
@@ -1908,6 +1985,8 @@ class Agent:
         self.path(path),
         text.replace(old_text, new_text, -1 if replace_all else 1),
     )
+    if path not in self.dirty_writes:
+      self.dirty_writes.append(path)
     return f"replaced {count if replace_all else 1} occurrence(s) in {path}"
 
   def unread(self) -> list[dict[str, Any]]:
