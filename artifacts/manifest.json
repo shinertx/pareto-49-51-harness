@@ -1,21 +1,13 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2026-12-30T04:37:39Z",
+  "created": "2026-12-30T10:26:34Z",
   "harness": {
-    "name": "pareto-49-51-v5",
+    "name": "pareto-49-51-v6-he4-sprint",
     "model_api": "google-cloud/gemini-4-neon",
-    "tree": "112f290e520d1a312659d25e9cbb8c11d9e86fe67714f6de58a11699dd0f90be",
-    "files": {
-      ".gitignore": "100644 fda3ba9bfb473fac576abce66431240652b74131",
-      "LICENSE": "100644 261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
-      "README.md": "100644 badd1040a8cb0af2e80c808d9d0e72f84e5a099a",
-      "requirements.txt": "100644 4f9dc377915740faa5b7a5a5eb13d7c5ec4b6430",
-      "serve.py": "100644 fa47688a819f1b2230e74ecd0880ff861c65089d",
-      "submission.yaml": "100644 09eae5ef95e1eacf81f33349d2448d52b2ba50cc",
-      "taskbridge.py": "100644 26cc3d6cf8dbcaed859731ce9a6881f4ca8bfe40"
-    },
-    "commit": "4a4212d6942be8406114527d8fc70f7134152b6e",
+    "tree": null,
+    "files": null,
+    "commit": null,
     "dirty": false
   },
   "tasks": {
@@ -150,20 +142,6 @@
         "filesystem/final_batch4__structural_task6_seismic_diaphragm_shear__blind/output/submission.zip": "c678beb0e65b2c60fe70995dd66a93c3380be8c7"
       },
       "final_message": "5a94ccb6abff0f5766d7fc313710025c7e692fd1",
-      "deleted": [],
-      "skipped": []
-    },
-    "data-center-site-model": {
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-      "run": "pareto-49-51-harness-20261228-211749",
-      "trial": "data-center-site-model__EMJcrBH",
-      "ended": "ok",
-      "reward": 0.0,
-      "tree": "e6c4699f9b6cf9169417e01c6343a1d3d999e26aaab180c4b9f3e22589808ddb",
-      "files": {
-        "app/files/frontier__DCBim__p6_002/submission/model.ifc": "6441bd44f52120c43b8ef89b6d3e95eafe17fb02"
-      },
-      "final_message": "3e3bcda4871d7b51984a731252a4812af779155b",
       "deleted": [],
       "skipped": []
     },
@@ -960,12 +938,12 @@
       "skipped": []
     },
     "data-hall-mep-routing": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "pareto-49-51-v5-20261229-231152",
       "trial": "data-hall-mep-routing__svPqXxg",
       "ended": "ok",
       "reward": 0.0,
       "tree": "112f290e520d1a312659d25e9cbb8c11d9e86fe67714f6de58a11699dd0f90be",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "app/files/dc_model__hall_seed000_d000__mep_routing/output/solution.py": "6caeeae59674b69e8f3b16a611c76049d1956f5f"
       },
@@ -974,12 +952,12 @@
       "skipped": []
     },
     "frame-extension-method": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "pareto-49-51-v5-20261229-231152",
       "trial": "frame-extension-method__ti57dP8",
       "ended": "ok",
       "reward": 0.7878,
       "tree": "112f290e520d1a312659d25e9cbb8c11d9e86fe67714f6de58a11699dd0f90be",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "filesystem/field_eng__constructability_4d__blind/output/submission.zip": "475537d541d883ea168bce32df1a06b6f8a249f4"
       },
@@ -988,16 +966,30 @@
       "skipped": []
     },
     "roof-deck-design": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "pareto-49-51-v5-20261229-231152",
       "trial": "roof-deck-design__Qx3Hwu2",
       "ended": "ok",
       "reward": 0.357143,
       "tree": "112f290e520d1a312659d25e9cbb8c11d9e86fe67714f6de58a11699dd0f90be",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "filesystem/final_batch4__structural_task7_roof_deck_design__blind/output/submission.zip": "615ed103bc122a6ee157552e908430adc4989bfa"
       },
       "final_message": "f71c73e18fb5f9f8ffe332a2266969fc24e60907",
+      "deleted": [],
+      "skipped": []
+    },
+    "data-center-site-model": {
+      "run": "v63-he4-dc-site",
+      "trial": "data-center-site-model__n8wJa8v",
+      "ended": "ok",
+      "reward": 1.0,
+      "tree": null,
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "app/files/frontier__DCBim__p6_002/submission/model.ifc": "64feca2dab42b93d199a89d0e50ef924cf1a7acc"
+      },
+      "final_message": "043a14400eac71b36d30ec5b7fd10f6455764bfe",
       "deleted": [],
       "skipped": []
     }

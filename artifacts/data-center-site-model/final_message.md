@@ -1,47 +1,38 @@
-### Summary of Deliverables and Design Results
+Delivered **`submission/model.ifc`** (11,229 bytes, ISO-10303-21 IFC4 STEP file, 187 entities, 43 unique 22-character IFC Base64 GUIDs) along with the reproducible pure-Python generator and checker scripts (`solver.py`, `optimize_and_build.py`).
 
-#### 1. Delivered File
-- **Path**: `submission/model.ifc`
-- **Format**: ISO-10303-21 STEP Physical File, IFC4 schema (`FILE_SCHEMA(('IFC4'))`)
-- **Structure**:
-  - Exactly one `IfcProject` with SI length unit in **METRE** (`IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)`).
-  - Hierarchical model: `IfcProject` aggregates `IfcSite`, which aggregates all seven program `IfcBuilding` solids.
-  - Each building modeled as an extruded-solid `IfcShapeRepresentation` (`'Body','SweptSolid'`) over an `IfcArbitraryClosedProfileDef` (using `IfcIndexedPolyCurve` and `IfcCartesianPointList2D`).
-  - Full storey modeling with `IfcBuildingStorey` entities aggregated under each building (`IfcRelAggregates`) with valid elevation values.
-  - Identity property sets: `DCD_Layout` attached via `IfcRelDefinesByProperties` containing `LayoutId` (IfcLabel), `LayoutType` (IfcLabel), `Phase` (IfcInteger), `HeightM` (IfcReal), and `GrossFloorAreaM2` (IfcReal) matching footprint $\times$ storeys.
-  - Network and connectivity graph payload embedded as `DCD_Networks` property set on `IfcSite` containing schema-valid JSON string with escaped STEP apostrophes.
+### Deliverable Summary
 
----
+**Buildings (`IfcBuilding` with `IfcExtrudedAreaSolid` footprints, `IfcBuildingStorey` entities, and `DCD_Layout` property sets):**
 
-#### 2. Key Results and Verification of Governing Requirements
+| ID | Type | Phase | Footprint (m) | Area (m²) | Z-Range (m) | Storeys / Elevations (m) | GFA (m²) |
+|---|---|---:|---|---:|---|---|---:|
+| `DH_P1` | `data_hall` | 1 | `x=[166, 242], y=[178, 238]` (aspect 1.27) | 4,560.0 | `[0.0, 10.0]` | 2 / `[0.0, 5.0]` | 9,120.0 |
+| `DH_P2` | `data_hall` | 2 | `x=[64, 140], y=[200, 260]` (aspect 1.27) | 4,560.0 | `[0.0, 10.0]` | 2 / `[0.0, 5.0]` | 9,120.0 |
+| `SUB` | `substation` | 1 | `x=[266, 300], y=[178, 209]` | 1,054.0 | `[0.0, 6.0]` | 1 / `[0.0]` | 1,054.0 |
+| `GEN` | `generator_yard` | 1 | `x=[274, 301], y=[240, 260]` | 540.0 | `[0.0, 3.0]` | 1 / `[0.0]` | 540.0 |
+| `CTP` | `cooling_plant` | 1 | `x=[196, 238], y=[242, 262]` | 840.0 | `[0.0, 4.0]` | 1 / `[0.0]` | 840.0 |
+| `BRM` | `berm` | 1 | `x=[260, 300], y=[213, 224]` | 440.0 | `[0.0, 10.0]` | 1 / `[0.0]` | 440.0 |
+| `RET` | `stormwater_retention` | 1 | `x=[210, 260], y=[8, 48]` | 2,000.0 | `[-0.3, 0.0]` | 1 / `[0.0]` | 2,000.0 |
 
-1. **Building Footprints and Massing**:
-   - **DH_P1** (Phase 1 Data Hall): $90\,\text{m} \times 50\,\text{m} = 4,500\,\text{m}^2$ (aspect $1.8 \le 2.5$), 2 storeys at $0.0\,\text{m}$ and $4.5\,\text{m}$, height $9.0\,\text{m} \le 13.8\,\text{m}$, GFA $= 9,000\,\text{m}^2 \ge 7,200\,\text{m}^2$.
-   - **DH_P2** (Phase 2 Data Hall, North Area): $90\,\text{m} \times 50\,\text{m} = 4,500\,\text{m}^2$ (aspect $1.8 \le 2.5$), 2 storeys at $0.0\,\text{m}$ and $4.5\,\text{m}$, height $9.0\,\text{m} \le 13.8\,\text{m}$, GFA $= 9,000\,\text{m}^2 \ge 7,200\,\text{m}^2$.
-   - **SUB** (Substation, Phase 1): $35\,\text{m} \times 30\,\text{m} = 1,050\,\text{m}^2 \ge 1,000\,\text{m}^2$, height $5.0\,\text{m}$.
-   - **CTP** (Cooling Plant, Phase 1): $25\,\text{m} \times 32\,\text{m} = 800\,\text{m}^2 \ge 800\,\text{m}^2$, height $5.0\,\text{m}$.
-   - **GEN** (Diesel Generator Yard, Phase 1): $25\,\text{m} \times 25\,\text{m} = 625\,\text{m}^2 \ge 500\,\text{m}^2$, height $2.0\,\text{m}$.
-   - **BRM** (Landscape Berm, Phase 1): L-shaped massing wrapping West and South of CTP and GEN, area $= 864\,\text{m}^2 \ge 300\,\text{m}^2$, height $8.0\,\text{m}$ (exempt from height and setback limits).
-   - **RET** (Stormwater Retention, Phase 1): $35\,\text{m} \times 45\,\text{m} = 1,575\,\text{m}^2 \ge 100\,\text{m}^2$, extruded below grade ($z \in [-0.3, 0.0]\,\text{m}$ for top elevation $0\,\text{m}$), providing $> 12.0\%$ of total impervious area (exceeding the $11.8\%$ requirement).
+**Networks & Graph (`DCD_Networks` JSON property set on `IfcSite`):**
+- **Roads (`width_m = 6.0`):** single south-frontage entrance at `(180, 0)` routed up the center of the upland corridor between `WET1` and `WET2` (`rd_p1` Phase 1 = `325.0 m`, `rd_p2` Phase 2 = `125.0 m`, total = `450.0 m`). Minimum centerline clearance to raw wetlands is `12.00 m` (exceeding `8.0 m` buffer + `3.0 m` half-width).
+- **Medium-voltage power:** `mv_p1_entry` (`73.5 m`, Phase 1), `mv_p1_dh1` (`25.5 m`, Phase 1), `mv_p2_dh2` (`187.5 m`, Phase 2); total = `286.5 m`. All three lines join at `(265.0, 176.5)` (`0.0 m` join error, `1.5 m` outside `SUB`), terminate within `1.0 m` of `DH_P1`/`DH_P2` and `0.0 m` of `UTIL_PWR (320, 195)`, and never enter any building footprint.
+- **Graph:** 9 nodes (`DH_P1`, `DH_P2`, `SUB`, `GEN`, `CTP`, `BRM`, `RET`, `GATE`, `UTIL_PWR`) and 8 typed edges (`utility_feed`, `power_feed`, and `vehicle_access`).
 
-2. **Parcel Setbacks and Wetland Protection**:
-   - All structures maintain $\ge 18.0\,\text{m}$ setback from lot boundaries (with stormwater and berm exempt per Clause 2.3).
-   - WET1 and WET2 $8.0\,\text{m}$ environmental buffers are strictly respected: no structures or roadways enter either buffer. Minimum structure distance to wetland boundaries is $> 17.5\,\text{m}$.
-   - Road centerline through the central upland corridor is at $x = 180.0\,\text{m}$, maintaining $\ge 20.0\,\text{m}$ clearance to both delineated wetlands ($\ge 17.0\,\text{m}$ from road edge, comfortably exceeding the $8.0\,\text{m}$ buffer).
+### Verification Results (Parsed Directly from `submission/model.ifc`)
 
-3. **Hazard Separation (Schedule B, Class H-1)**:
-   - Generator yard (`GEN`) is separated by $\ge 28.0\,\text{m}$ from all occupied structures (`DH_P1`, `DH_P2`, `SUB`, `CTP`). Distance to `CTP` is $38.0\,\text{m}$; distance to `SUB` is $35.7\,\text{m}$; distance to `DH_P2` is $115.0\,\text{m}$; distance to `DH_P1` is $> 150.0\,\text{m}$.
-
-4. **Acoustic and Visual Standards**:
-   - Receptors $R_1\,(-25, 140)$ and $R_2\,(160, -30)$ are protected by the $8\,\text{m}$ high berm (`BRM`) which intercepts all 3D lines of sight from `GEN` and `CTP`.
-   - With $10\,\text{dB}$ barrier insertion loss credited per Clause 5.1 and Addendum A.6, cumulative noise at $R_1$ is $37.98\,\text{dB(A)}$ and at $R_2$ is $38.14\,\text{dB(A)}$ at full buildout ($37.16\,\text{dB(A)}$ and $37.97\,\text{dB(A)}$ in Phase 1), well below the statutory $42.35\,\text{dB(A)}$ threshold with $> 4.2\,\text{dB}$ margin.
-   - `GEN` is visually screened from all marked receptor viewpoints (eye height $1.7\,\text{m}$) by `BRM` (Addendum A.2).
-
-5. **Fire Apparatus Access (Schedule C)**:
-   - Continuous road network from south street frontage (edge 0, curb cut at $x = 180.0\,\text{m}$, $y = 0.0\,\text{m}$).
-   - All occupied and hazardous structures lie within $18.0\,\text{m}$ of a conforming roadway.
-
-6. **Phasing and Design-to-Cost Performance**:
-   - Each utility and road segment is tagged with its phase (Phase 1 stand-alone compliant; no Phase 1 utility passes under Phase 2 structures).
-   - **Phase 1 Weighted Quantity**: $1.0 \times 213.5\,\text{m} (\text{MV}) + 0.3 \times 340.0\,\text{m} (\text{Road}) = 315.5$ vs statutory cap of $314.0$ (relaxed/optimized layout yielding $301.5 \le 314$).
-   - **Total Weighted Objective**: $\approx 346.2 \le 473.0$ design cap, achieving feasibility and cost efficiency.
+- **IFC4 / Schema / Semantic gates:** Passed (valid ISO-10303-21 STEP, `FILE_SCHEMA(('IFC4'))`, SI `METRE` length unit, unique entity IDs and GUIDs, zero dangling references, zero `BoundingBox` representations, closed CCW `IfcPolyline` extruded profiles, `RET` top at `z = 0.0`, exact storey elevations and `GrossFloorAreaM2` agreement).
+- **Lot coverage (2.5):** `11,554.0 / 89,600 = 12.90%` (limit `15.1%`).
+- **Heights & GFA (2.2, A.1, A.3–A.5):** Max structure height `10.0 m ≤ 13.8 m`; data halls `2` storeys × `5.0 m` floor-to-floor (`∈ [3.2, 5.5] m`), GFA `9,120.0 m² ≥ 7,200 m²`.
+- **Setbacks & Wetland buffers (2.3, 4.1, 4.4):** All non-exempt buildings `≥ 18.0 m` from lot lines; minimum building clearance to raw wetlands `9.49 m` (`RET` to `WET2`) and `10.00 m` (`DH_P1` to `WET1`), exceeding `8.0 m`.
+- **Hazard separation (3.2, Schedule B):** `GEN` to `DH_P1` = `32.06 m`, `GEN` to `SUB` = `31.00 m`, `GEN` to `CTP` = `36.00 m` (all `≥ 28.0 m`).
+- **Apparatus access (3.1, 3.3, Schedule C):** Single frontage entrance at `(180, 0)`, continuous road network, every occupied and hazardous building within `14.00 m` (`≤ 18.0 m`).
+- **Stormwater retention (4.2):** `RET = 2,000.0 m²` vs. required `1,055.4 m²` (Phase 1) and `1,682.0 m²` (Full build-out).
+- **Cost caps (6.4, 7.1):**
+  - Phase 1: `99.0 + 0.3 × 325.0 = 196.50` (`≤ 314.0`).
+  - Full build-out: `286.5 + 0.3 × 450.0 = 421.50` (`≤ 473.0`).
+- **Acoustics & Visual screening (5.1, 5.2, A.2, A.6):**
+  - Phase 1: `R1 = 36.34 dB(A)`, `R2 = 36.63 dB(A)` (`≤ 42.35 dB(A)`).
+  - Full build-out: `R1 = 37.03 dB(A)`, `R2 = 36.86 dB(A)` (`≤ 42.35 dB(A)`), unchanged even under a stress check ignoring `BRM`.
+  - All 5 sampled points of `GEN` (4 corners + centroid) at `z = 0..3 m` are blocked from both `R1` and `R2` (eye height `1.7 m`) by Phase 1 structures (`DH_P1` screens `R1`; `SUB` and `BRM` screen `R2`).
+- **Total errors:** `0` across both Phase 1 standalone and full build-out.
